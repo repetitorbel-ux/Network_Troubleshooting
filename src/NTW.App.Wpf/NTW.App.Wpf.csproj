@@ -26,6 +26,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- One shared default configuration for both the UI and the CLI runner. -->
+    <None Include="..\NTW.Cli\ntw.config.json" Link="ntw.config.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Bundled validated curl build (§17): drop curl.exe + its DLLs here before packaging. -->
     <None Include="tools\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

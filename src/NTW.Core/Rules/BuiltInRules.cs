@@ -13,6 +13,37 @@ public static class BuiltInRules
         // ── TLS ────────────────────────────────────────────────────────────────
         new Rule
         {
+            // Strongest inspection signal: the issuer matches the CA the customer told us is theirs.
+            // Empty by default, so this rule simply never fires until the environment is calibrated.
+            Id = "tls.inspection-ca-confirmed",
+            AppliesTo = new[] { TestType.Http, TestType.Tls },
+            Priority = 8,
+            When = (r, ctx) => r.ParsedResult is TlsParsed t
+                               && (ctx.LooksLikeInspectionCa(t.IssuerCn)
+                                   || ctx.LooksLikeInspectionCa(t.IssuerOrganization)),
+            Observed = "Certificate was issued by the known corporate TLS-inspection CA.",
+            EvidenceRefs = new[] { "parsed.IssuerCn", "parsed.IssuerOrganization", "target.Host" },
+            Excludes = new[] { "hypothesis.certificate-expired", "hypothesis.dns" },
+            Suspects = "Traffic to this destination is being inspected — pinned or non-browser clients will fail here.",
+            NextStep = "Request an inspection bypass for this destination if the client cannot trust the inspection CA.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "tls.certificate-expiring-soon",
+            AppliesTo = new[] { TestType.Http, TestType.Tls },
+            Priority = 50,
+            When = (r, _) => r.ParsedResult is TlsParsed t
+                             && t.NotAfter is { } exp
+                             && exp > DateTimeOffset.Now
+                             && exp < DateTimeOffset.Now.AddDays(14),
+            Observed = "Server certificate is valid but expires within 14 days.",
+            EvidenceRefs = new[] { "parsed.NotAfter", "parsed.SubjectCn" },
+            NextStep = "Warn the service owner about the upcoming expiry; not the cause of a current outage.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
             Id = "tls.internal-ca-on-external-host",
             AppliesTo = new[] { TestType.Http, TestType.Tls },
             Priority = 10,
@@ -186,6 +217,135 @@ public static class BuiltInRules
             EvidenceRefs = new[] { "parsed.ProxyUrl", "parsed.ConnectStatus", "errors" },
             Suspects = "Proxy unreachable, or the destination is denied by proxy policy.",
             NextStep = "Compare direct vs proxy for the same target to separate proxy policy from network reachability.",
+            Confidence = Confidence.Likely
+        },
+
+        new Rule
+        {
+            Id = "tls.handshake-ok",
+            AppliesTo = new[] { TestType.Tls },
+            Priority = 90,
+            When = (r, _) => r.Status == ResultStatus.Success,
+            Observed = "TLS handshake completed and the certificate chain validated.",
+            EvidenceRefs = new[] { "parsed.TlsVersion", "parsed.CipherSuite", "parsed.IssuerCn", "parsed.NotAfter", "timing.TlsMs" },
+            Excludes = new[] { "hypothesis.tls", "hypothesis.missing-corporate-ca", "hypothesis.dns", "hypothesis.tcp-path" },
+            NextStep = "TLS is not the fault; if the application still fails, look at HTTP status and proxy policy.",
+            Confidence = Confidence.Confirmed
+        },
+
+        // ── DNS / proxy comparisons (stages 3 and 5) ───────────────────────────
+        new Rule
+        {
+            Id = "dns.answer-mismatch",
+            AppliesTo = new[] { TestType.Dns },
+            Priority = 20,
+            When = (r, _) => r.Evidence.Any(e => e.Label == "dns.answer-mismatch"),
+            Observed = "The queried DNS server and the client's own resolvers return different addresses.",
+            EvidenceRefs = new[] { "target.Host", "parsed.ServerQueried" },
+            Suspects = "Split-horizon DNS, a stale cached record, or the client pointing at the wrong resolver.",
+            NextStep = "Decide which answer is authoritative for this zone, then check which resolver the client is configured to use.",
+            Confidence = Confidence.Likely
+        },
+        new Rule
+        {
+            Id = "dns.resolver-fallback-used",
+            AppliesTo = new[] { TestType.Dns },
+            Priority = 65,
+            When = (r, _) => r.ParsedResult is DnsParsed { ResolverKind: DnsResolverKind.Nslookup },
+            Observed = "The answer came from nslookup because structured DNS querying was unavailable.",
+            EvidenceRefs = new[] { "parsed.ResolverUsed", "parsed.FallbackReason" },
+            NextStep = "Treat the answer as valid but note that only addresses were read; record types were not interpreted.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "dns.ok",
+            AppliesTo = new[] { TestType.Dns },
+            Priority = 90,
+            When = (r, _) => r.Status == ResultStatus.Success,
+            Observed = "Name resolution succeeded.",
+            EvidenceRefs = new[] { "parsed.Ipv4", "parsed.Ipv6", "timing.DnsMs" },
+            Excludes = new[] { "hypothesis.dns" },
+            NextStep = "DNS is not the fault; continue with TCP and TLS checks against the resolved address.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "tcp.ok",
+            AppliesTo = new[] { TestType.Tcp },
+            Priority = 90,
+            When = (r, _) => r.Status == ResultStatus.Success,
+            Observed = "TCP connection to the destination port succeeded.",
+            EvidenceRefs = new[] { "target.Port", "parsed.RemoteEndpoint", "timing.ConnectMs" },
+            Excludes = new[] { "hypothesis.dns", "hypothesis.tcp-path", "hypothesis.packet-filter-drop" },
+            NextStep = "Transport is fine; if the application still fails, continue with TLS and HTTP checks.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "proxy.only-direct-works",
+            AppliesTo = new[] { TestType.Proxy },
+            Priority = 7,
+            When = (r, _) => r.ParsedResult is ProxyParsed { Comparison: { } c }
+                             && c.DirectStatus == ResultStatus.Success
+                             && c.ProxyStatus != ResultStatus.Success,
+            Observed = "The target is reachable directly but not through the proxy.",
+            EvidenceRefs = new[] { "parsed.ProxyUrl", "parsed.ConnectStatus", "errors" },
+            Excludes = new[] { "hypothesis.dns", "hypothesis.tcp-path" },
+            Suspects = "Proxy policy, proxy authentication, or the proxy itself — not the network path to the destination.",
+            NextStep = "Send the proxy the destination and the CONNECT status; ask whether policy allows this destination.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "proxy.only-proxy-works",
+            AppliesTo = new[] { TestType.Proxy },
+            Priority = 30,
+            When = (r, _) => r.ParsedResult is ProxyParsed { Comparison: { } c }
+                             && c.ProxyStatus == ResultStatus.Success
+                             && c.DirectStatus != ResultStatus.Success,
+            Observed = "The target works through the proxy while direct access is blocked — the expected posture for a closed LAN.",
+            EvidenceRefs = new[] { "parsed.ProxyUrl", "timing.TotalMs" },
+            Excludes = new[] { "hypothesis.proxy" },
+            NextStep = "No action: clients must use the proxy for this destination. Check the client's proxy configuration if some hosts fail.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "proxy.bypassed-by-noproxy",
+            AppliesTo = new[] { TestType.Proxy },
+            Priority = 35,
+            When = (r, _) => r.ParsedResult is ProxyParsed { Bypassed: true },
+            Observed = "The destination matched the NO_PROXY list, so the proxy was intentionally bypassed.",
+            EvidenceRefs = new[] { "target.Host", "parsed.ProxyUrl" },
+            NextStep = "If the request should have used the proxy, correct the NO_PROXY list rather than the proxy settings.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "proxy.sso-worked",
+            AppliesTo = new[] { TestType.Proxy },
+            Priority = 80,
+            When = (r, _) => r.Status == ResultStatus.Success
+                             && r.ParsedResult is ProxyParsed { UsedCurrentWindowsUser: true, Authenticated: true },
+            Observed = "Proxy authentication succeeded transparently as the current Windows user (NTLM/Negotiate via SSPI).",
+            EvidenceRefs = new[] { "parsed.AuthScheme", "parsed.ConnectStatus" },
+            Excludes = new[] { "hypothesis.proxy-auth" },
+            NextStep = "No credential prompt is needed for this destination; single sign-on is working.",
+            Confidence = Confidence.Confirmed
+        },
+        new Rule
+        {
+            Id = "compare.ipv4-ipv6-divergence",
+            AppliesTo = new[] { TestType.Compare },
+            Priority = 20,
+            When = (r, _) => r.ParsedResult is IpFamilyComparison { Ipv6ConfiguredLocally: true } c
+                             && c.Ipv4Status == ResultStatus.Success
+                             && c.Ipv6Status is not null and not ResultStatus.Success,
+            Observed = "The same target succeeds over IPv4 and fails over IPv6.",
+            EvidenceRefs = new[] { "target.Host", "errors" },
+            Suspects = "Broken IPv6 path while IPv6 is enabled on the client — clients may stall before falling back to IPv4.",
+            NextStep = "Report the IPv6 path to the network team, or disable IPv6 on the affected image as a workaround.",
             Confidence = Confidence.Likely
         },
 

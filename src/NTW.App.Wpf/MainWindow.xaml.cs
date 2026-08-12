@@ -4,6 +4,10 @@ using System.Windows.Controls;
 using NTW.Core.Model;
 using NTW.Core.Storage;
 using NTW.Curl;
+using NTW.Curl.Dns;
+using NTW.Curl.Proxy;
+using NTW.Curl.Tcp;
+using NTW.Curl.Tls;
 
 namespace NTW.App.Wpf;
 
@@ -56,17 +60,7 @@ public partial class MainWindow : Window
         DiagnoseButton.IsEnabled = false;
         try
         {
-            var request = new CurlRequest { Url = UrlBox.Text.Trim() };
-            if (ProxyCheck.IsChecked == true && !string.IsNullOrWhiteSpace(ProxyBox.Text))
-            {
-                request.ProxyUrl = ProxyBox.Text.Trim();
-                request.ProxyAuth = SspiCheck.IsChecked == true
-                    ? ProxyAuthMode.CurrentWindowsUser
-                    : ProxyAuthMode.None;
-            }
-
-            var result = await _orchestrator.RunHttpAsync(request);
-            Render(result);
+            Render(await RunSelectedTestAsync(UrlBox.Text.Trim()));
         }
         catch (ArgumentException ex)
         {
@@ -78,11 +72,69 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>The UI only chooses a test and a target; the orchestrator owns everything else (§7).</summary>
+    private Task<NormalizedResult> RunSelectedTestAsync(string target)
+    {
+        var kind = (TestTypeBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "http";
+        var proxyUrl = ProxyCheck.IsChecked == true && !string.IsNullOrWhiteSpace(ProxyBox.Text)
+            ? ProxyBox.Text.Trim()
+            : null;
+        var proxyAuth = SspiCheck.IsChecked == true ? ProxyAuthMode.CurrentWindowsUser : ProxyAuthMode.None;
+
+        switch (kind)
+        {
+            case "dns":
+                return _orchestrator.RunDnsAsync(new DnsRequest { Name = target });
+
+            case "tcp":
+            {
+                var separator = target.LastIndexOf(':');
+                if (separator <= 0 || !int.TryParse(target[(separator + 1)..], out var port))
+                    throw new ArgumentException("For a TCP test enter host:port.");
+                return _orchestrator.RunTcpAsync(new TcpRequest { Host = target[..separator], Port = port });
+            }
+
+            case "tls":
+                return _orchestrator.RunTlsAsync(new TlsRequest
+                {
+                    Url = target,
+                    ProxyUrl = proxyUrl,
+                    ProxyAuth = proxyAuth,
+                    AlsoTryInsecure = true
+                });
+
+            case "proxy":
+            {
+                if (proxyUrl is null) throw new ArgumentException("Enter a proxy URL for a proxy test.");
+                return _orchestrator.RunProxyAsync(new ProxyRequest
+                {
+                    Url = target,
+                    ProxyUrl = proxyUrl,
+                    ProxyAuth = proxyAuth
+                });
+            }
+
+            case "ip":
+                return _orchestrator.CompareIpFamiliesAsync(target);
+
+            default:
+            {
+                var request = new CurlRequest { Url = target };
+                if (proxyUrl is not null)
+                {
+                    request.ProxyUrl = proxyUrl;
+                    request.ProxyAuth = proxyAuth;
+                }
+                return _orchestrator.RunHttpAsync(request);
+            }
+        }
+    }
+
     private void Render(NormalizedResult result)
     {
         var loc = Localization.Current;
-        StatusText.Text = $"{result.Status} — {result.Target.Host}:{result.Target.Port} " +
-                          $"({result.Target.ResolvedIp ?? "?"})";
+        StatusText.Text = $"{result.TestType}: {result.Status} — {result.Target.Host}" +
+                          $"{(result.Target.Port is { } port ? ":" + port : "")} ({result.Target.ResolvedIp ?? "?"})";
         ObservedText.Text = $"{loc["observed"]}: {result.Observed}";
         SuspectedText.Text = result.Suspected is null ? "" : $"{loc["suspected"]}: {result.Suspected}";
         ConfidenceText.Text = $"{loc["confidence"]}: {result.Confidence}";

@@ -28,6 +28,27 @@ public sealed class NtwConfig
     public int RepeatMinIntervalSeconds { get; set; } = 5;    // §5.7 rate limiting default
     public int RepeatMaxConcurrency { get; set; } = 2;
 
+    /// <summary>
+    /// §5.5 — CAs expected on external destinations. Configurable data, not hardcoded in a rule:
+    /// the TLS-inspection heuristic must be calibratable on a real network without a rebuild (§23).
+    /// </summary>
+    public string[] ExpectedPublicCaKeywords { get; set; } = Array.Empty<string>();
+
+    /// <summary>§5.5 — issuer keywords known to belong to the corporate inspection CA. Strongest signal when set.</summary>
+    public string[] InspectionCaKeywords { get; set; } = Array.Empty<string>();
+
+    /// <summary>
+    /// §5.6 / §23 — WinHTTP/PAC auto-detection is implemented but feature-flagged off until the
+    /// "which proxy/auth types are actually used" question is answered, so MVP scope stays open.
+    /// </summary>
+    public bool EnableSystemProxyAutoDetect { get; set; } = false;
+
+    /// <summary>§5.1 — preferred DNS mechanism when a specific server must be queried.</summary>
+    public string DnsPreferredResolver { get; set; } = "PowerShellResolveDnsName";
+
+    /// <summary>§5.2 — treat "no IPv6 configured locally" as normal rather than as a fault.</summary>
+    public bool TreatMissingLocalIpv6AsNormal { get; set; } = true;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,

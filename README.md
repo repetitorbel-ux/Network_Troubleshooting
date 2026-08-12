@@ -1,8 +1,8 @@
 # Network Troubleshooting Workbench (NTW)
 
-Реализация по ТЗ **NTW v1.1** и плану реализации **v1.0**. Текущий объём: **этапы 0, 1, 2**
-(инфраструктурный скелет → ядро домена → curl baseline со сквозным срезом Quick HTTP), плюс
-скелет WPF-UI из этапа 9 в режиме Quick.
+Реализация по ТЗ **NTW v1.1** и плану реализации **v1.0**. Текущий объём: **этапы 0–5**
+(инфраструктурный скелет → ядро домена → curl baseline → DNS/IPv4-IPv6 → TCP/TLS → Proxy),
+плюс скелет WPF-UI из этапа 9 с выбором типа теста.
 
 ## Структура
 
@@ -24,17 +24,29 @@ src/NTW.Curl/               этап 2
   Parsing/CurlOutputParser.cs --write-out тайминг + verbose TLS/HTTP, exit code → ErrorClass
   HttpDiagnosticAdapter.cs    адаптер, пишущий в NormalizedResult
   DiagnosticOrchestrator.cs   UI → Orchestrator → Adapter → Parser → DecisionEngine (§7)
+  Dns/DnsResolvers.cs         этап 3: System.Net.Dns → Resolve-DnsName (JSON) → nslookup (§5.1, §7, §8)
+  Dns/DnsDiagnosticAdapter.cs этап 3: выбор резолвера, кросс-чек ответов, фиксация fallback
+  Ip/IpFamilyProbe.cs         этап 3: IPv6 локально отсутствует vs IPv6 сломан (§5.2)
+  Tcp/TcpDiagnosticAdapter.cs этап 4: TcpClient + числовые SocketError → ErrorClass (§5.3, §7)
+  Tls/TlsDiagnosticAdapter.cs этап 4: разбор рукопожатия, опциональный --insecure кросс-чек (§5.5)
+  Proxy/ProxyDiagnosticAdapter.cs  этап 5: CONNECT, SSPI SSO, NO_PROXY, direct-vs-proxy (§5.6)
+  Proxy/SystemProxyDetector.cs     этап 5: WinHTTP/PAC baseline за фича-флагом (§5.6, §23)
 src/NTW.Cli/                консольный сквозной прогон (удобно для Horizon smoke-тестов)
 src/NTW.App.Wpf/            скелет UI: Quick-режим, RU/EN runtime-switch (AC-22)
-tests/NTW.Tests/            46 тестов: парсеры, правила, редакция, integrity, storage, security
+tests/NTW.Tests/            86 тестов: парсеры, правила, редакция, integrity, storage, security
 ```
 
 ## Сборка и запуск
 
 ```bash
-dotnet test NTW.sln                                  # 46 тестов
-dotnet run --project src/NTW.Cli -- https://host/    # сквозной прогон
-dotnet run --project src/NTW.Cli -- https://host/ --proxy http://proxy:8080 --sspi --v4 --raw
+dotnet test NTW.sln                                       # 86 тестов
+dotnet run --project src/NTW.Cli -- https://host/         # HTTP (как в этапе 2)
+dotnet run --project src/NTW.Cli -- dns app.corp.local --server 10.0.0.1
+dotnet run --project src/NTW.Cli -- tcp app.corp.local:443
+dotnet run --project src/NTW.Cli -- tls https://app.corp.local/ --try-insecure
+dotnet run --project src/NTW.Cli -- proxy https://host/ --proxy http://proxy:8080 --sspi
+dotnet run --project src/NTW.Cli -- ip https://host/      # форсированный IPv4 vs IPv6
+dotnet run --project src/NTW.Cli -- sysproxy             # WinHTTP/PAC baseline (за флагом)
 ```
 
 Под Windows: `dotnet build NTW.Windows.sln` — соберётся и WPF-приложение.
@@ -52,7 +64,39 @@ dotnet run --project src/NTW.Cli -- https://host/ --proxy http://proxy:8080 --ss
 | AC-21 | `BinaryIntegrity` + блокирующая проверка до первого запуска curl |
 | AC-22 | `Localization` (RU/EN без перезапуска) |
 | AC-23 | `ProxyAuthMode.CurrentWindowsUser` → `--proxy-negotiate --proxy-user :` |
+| AC-05 | `Dns/*` + `Ip/IpFamilyProbe` (DNS, форсированные семейства, IPv6-исходы разделены) |
+| AC-06 | `Tcp/TcpDiagnosticAdapter` + `Tls/TlsDiagnosticAdapter` + правила TLS/TCP |
+| AC-04 (частично) | direct-vs-proxy в `Proxy/ProxyDiagnosticAdapter`; полный Compare — этап 7 |
 | AC-07 (частично) | `RedactionPolicy.RedactText` для raw-вывода; полный evidence-пайплайн — этап 8 |
+
+## Решения этапов 3–5
+
+- **DNS: три механизма, приоритет по структурности.** Без указания сервера — `System.Net.Dns`
+  (нативный API, ничего не парсится). С указанием сервера — `Resolve-DnsName ... | ConvertTo-Json`.
+  Только если PowerShell недоступен — `nslookup`, из вывода которого читаются исключительно
+  IP-подобные токены: статусные строки локализованы и не интерпретируются. Использованный механизм
+  и причина fallback всегда попадают в evidence.
+- **Кросс-чек DNS.** Ответ конкретного сервера сравнивается с ответом резолверов клиента; расхождение
+  — самостоятельная находка (split-horizon / устаревшая запись / клиент смотрит не туда).
+- **IPv6: два разных исхода.** `IPv6_UNAVAILABLE_LOCAL` (адреса нет или только link-local — норма для
+  IPv4-only LAN) и `IPv6_ERROR` (адрес есть, путь не работает — реальная неисправность). Локальное
+  состояние определяется через `NetworkInformation`, а не парсингом `ipconfig`.
+- **TCP на сокетах.** `TcpClient` + числовой `SocketError` → ErrorClass. Быстрее процесса и, главное,
+  не зависит от языка вывода `Test-NetConnection`.
+- **TLS-инспекция: три уровня уверенности.** Совпадение с известной инспекционной CA (из конфига) —
+  `Confirmed`; неожиданный issuer на внешнем хосте — `Likely`; внутренняя CA на внутреннем хосте —
+  норма. Оба списка CA пустые/дефолтные до калибровки, поэтому сильное правило молчит, пока среда не
+  описана — вместо ложной уверенности.
+- **`--insecure` только как кросс-чек.** Никогда не влияет на статус: если рукопожатие проходит без
+  проверки, в evidence пишется «дело в доверии, а не в связности» — это снимает лишнюю эскалацию.
+- **SSO не объявляется, если сборка его не умеет.** `UsedCurrentWindowsUser` выставляется только когда
+  curl реально мог применить SSPI, иначе в evidence уходит явная запись, что SSO не пробовали.
+- **SOCKS не требует отдельного кода** — это схема прокси-URL для curl; нужен только capability-гейт,
+  и при его срабатывании тест помечается `Skipped`, а процесс не запускается.
+- **Auto-detect системного прокси за фича-флагом** (`EnableSystemProxyAutoDetect`, по умолчанию off) —
+  как решено в плане, чтобы §23 «какие типы прокси/auth реально используются» не блокировал этап.
+  Реализован через `IWebProxy`, а не через локализованный вывод `netsh winhttp show proxy`; учти, что
+  это пользовательская (WinINET) конфигурация, которая может отличаться от машинной WinHTTP.
 
 ## Принятые технические решения
 
