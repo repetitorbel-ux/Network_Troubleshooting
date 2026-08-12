@@ -1,0 +1,71 @@
+<Window x:Class="NTW.App.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Network Troubleshooting Workbench" Height="720" Width="1080"
+        FontFamily="Segoe UI">
+    <!--
+        Plan stage 9 skeleton: Quick mode only. The window never starts or parses curl itself (§7);
+        it talks to DiagnosticOrchestrator and renders the NormalizedResult it gets back.
+    -->
+    <DockPanel Margin="12">
+
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Right">
+            <TextBlock Name="LanguageLabel" Text="Язык:" VerticalAlignment="Center" Margin="0,0,6,0"/>
+            <ComboBox Name="LanguageBox" Width="90" SelectionChanged="LanguageBox_SelectionChanged">
+                <ComboBoxItem Content="Русский" Tag="ru" IsSelected="True"/>
+                <ComboBoxItem Content="English" Tag="en"/>
+            </ComboBox>
+        </StackPanel>
+
+        <TextBlock DockPanel.Dock="Top" Name="CapabilityText" TextWrapping="Wrap"
+                   Foreground="#444" Margin="0,8,0,8" FontSize="12"/>
+
+        <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Name="TargetLabel" Text="Адрес (URL):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox Name="UrlBox" Grid.Column="1" Height="26" VerticalContentAlignment="Center"/>
+            <Button Name="DiagnoseButton" Grid.Column="2" Content="Диагностировать" Padding="16,4"
+                    Margin="8,0,0,0" Click="Diagnose_Click"/>
+        </Grid>
+
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+            <CheckBox Name="ProxyCheck" Content="Через прокси" VerticalAlignment="Center"/>
+            <TextBox Name="ProxyBox" Width="220" Margin="8,0,0,0" Height="24"
+                     VerticalContentAlignment="Center"
+                     IsEnabled="{Binding IsChecked, ElementName=ProxyCheck}"/>
+            <CheckBox Name="SspiCheck" Margin="16,0,0,0" IsChecked="True" VerticalAlignment="Center"
+                      Content="Использовать текущего пользователя Windows (NTLM/Kerberos)"
+                      IsEnabled="{Binding IsChecked, ElementName=ProxyCheck}"/>
+        </StackPanel>
+
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <GroupBox Header="Результат" Margin="0,0,6,0">
+                <ScrollViewer>
+                    <StackPanel Margin="8">
+                        <TextBlock Name="StatusText" FontWeight="Bold" FontSize="14"/>
+                        <TextBlock Name="ObservedText" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        <TextBlock Name="SuspectedText" TextWrapping="Wrap" Foreground="#8a6d00"/>
+                        <TextBlock Name="ConfidenceText" Margin="0,8,0,0"/>
+                        <TextBlock Name="NextStepText" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                        <TextBlock Name="TimingText" Margin="0,12,0,0" FontFamily="Consolas" FontSize="12"/>
+                        <TextBlock Name="CommandText" TextWrapping="Wrap" Margin="0,12,0,0"
+                                   FontFamily="Consolas" FontSize="11" Foreground="#555"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </GroupBox>
+
+            <GroupBox Grid.Column="1" Header="Доказательства" Margin="6,0,0,0">
+                <ListBox Name="EvidenceList" FontFamily="Consolas" FontSize="12"/>
+            </GroupBox>
+        </Grid>
+    </DockPanel>
+</Window>

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Spec §24 / plan stage 0 + 9. WPF only builds on Windows, so this project is intentionally
+    NOT part of NTW.sln (which must build and test on any CI agent). Build it with:
+        dotnet build src/NTW.App.Wpf/NTW.App.Wpf.csproj
+    on a Windows machine, or open NTW.Windows.sln.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyTitle>Network Troubleshooting Workbench</AssemblyTitle>
+    <!-- §17: portable, self-contained, no admin rights, no installer required. -->
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PublishSingleFile>false</PublishSingleFile>
+    <SatelliteResourceLanguages>en;ru</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\NTW.Core\NTW.Core.csproj" />
+    <ProjectReference Include="..\NTW.Curl\NTW.Curl.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Bundled validated curl build (§17): drop curl.exe + its DLLs here before packaging. -->
+    <None Include="tools\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
