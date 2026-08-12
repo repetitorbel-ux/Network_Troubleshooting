@@ -102,6 +102,61 @@ public static class CurlOutputParser
         return parsed;
     }
 
+    /// <summary>
+    /// Spec §5.6 — CONNECT tunnel status and the auth schemes the proxy offered. Read from the
+    /// protocol lines of the verbose stream (status codes and header names are not localized).
+    /// </summary>
+    public static ProxyParsed ParseProxy(string verbose, string proxyUrl, ProxyAuthMode authMode)
+    {
+        var parsed = new ProxyParsed
+        {
+            ProxyUrl = proxyUrl,
+            UsedCurrentWindowsUser = authMode == ProxyAuthMode.CurrentWindowsUser
+        };
+
+        if (Uri.TryCreate(proxyUrl, UriKind.Absolute, out var uri)) parsed.ProxyScheme = uri.Scheme;
+
+        foreach (var raw in Lines(verbose))
+        {
+            var line = raw.Trim();
+
+            // curl marks tunnel traffic with the same "< " prefix; CONNECT replies arrive first.
+            if (line.StartsWith("< HTTP/", StringComparison.Ordinal) && parsed.ConnectStatus is null
+                && verbose.Contains("CONNECT ", StringComparison.Ordinal))
+            {
+                parsed.ConnectStatus = line[2..].Trim();
+                var code = Regex.Match(parsed.ConnectStatus, @"^HTTP/[\d\.]+\s+(\d{3})");
+                if (code.Success) parsed.ConnectStatusCode = int.Parse(code.Groups[1].Value);
+                continue;
+            }
+
+            var offered = Regex.Match(line, @"^<\s*Proxy-Authenticate:\s*(\S+)", RegexOptions.IgnoreCase);
+            if (offered.Success)
+            {
+                var scheme = offered.Groups[1].Value.Trim();
+                if (!parsed.OfferedAuthSchemes.Contains(scheme, StringComparer.OrdinalIgnoreCase))
+                    parsed.OfferedAuthSchemes.Add(scheme);
+                continue;
+            }
+
+            // Our own request line tells us which scheme curl actually sent (value stays redacted).
+            var sent = Regex.Match(line, @"^>\s*Proxy-Authorization:\s*(\S+)", RegexOptions.IgnoreCase);
+            if (sent.Success)
+            {
+                parsed.AuthScheme = sent.Groups[1].Value.Trim();
+                continue;
+            }
+
+            var resolvedProxy = Regex.Match(line, @"Trying\s+([0-9a-fA-F\.:]+)");
+            if (resolvedProxy.Success && parsed.ProxyResolvedIp is null && parsed.ProxyScheme is not null)
+                parsed.ProxyResolvedIp = resolvedProxy.Groups[1].Value.Trim('[', ']');
+        }
+
+        parsed.Authenticated = parsed.ConnectStatusCode is >= 200 and < 300
+                               || (parsed.AuthScheme is not null && parsed.ConnectStatusCode is not 407);
+        return parsed;
+    }
+
     public static TlsParsed? ParseTls(string verbose, IDictionary<string, string> writeOut,
                                       IEnumerable<string> internalSuffixes, string host)
     {

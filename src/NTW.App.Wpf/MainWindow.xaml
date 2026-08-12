@@ -23,12 +23,21 @@
         <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Name="TargetLabel" Text="Адрес (URL):" VerticalAlignment="Center" Margin="0,0,8,0"/>
-            <TextBox Name="UrlBox" Grid.Column="1" Height="26" VerticalContentAlignment="Center"/>
-            <Button Name="DiagnoseButton" Grid.Column="2" Content="Диагностировать" Padding="16,4"
+            <ComboBox Name="TestTypeBox" Grid.Column="0" Width="150" Margin="0,0,8,0" SelectedIndex="0">
+                <ComboBoxItem Content="HTTP" Tag="http"/>
+                <ComboBoxItem Content="DNS" Tag="dns"/>
+                <ComboBoxItem Content="TCP" Tag="tcp"/>
+                <ComboBoxItem Content="TLS" Tag="tls"/>
+                <ComboBoxItem Content="Proxy" Tag="proxy"/>
+                <ComboBoxItem Content="IPv4 / IPv6" Tag="ip"/>
+            </ComboBox>
+            <TextBlock Name="TargetLabel" Grid.Column="1" Text="Адрес (URL):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBox Name="UrlBox" Grid.Column="2" Height="26" VerticalContentAlignment="Center"/>
+            <Button Name="DiagnoseButton" Grid.Column="3" Content="Диагностировать" Padding="16,4"
                     Margin="8,0,0,0" Click="Diagnose_Click"/>
         </Grid>
 

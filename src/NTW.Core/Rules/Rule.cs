@@ -10,8 +10,12 @@ public sealed class RunContext
     private readonly List<NormalizedResult> _history = new();
     public IReadOnlyList<NormalizedResult> History => _history;
 
-    /// <summary>Config-driven list of CAs expected on external destinations (§5.5, calibrated without a rebuild).</summary>
-    public IReadOnlyCollection<string> ExpectedPublicCaKeywords { get; init; } =
+    /// <summary>
+    /// Starting point for §5.5. Deliberately a default, not a hardcoded truth: the real answer to
+    /// "is TLS inspection present on external traffic" only appears in production (§23), so this
+    /// list is expected to be overridden from configuration.
+    /// </summary>
+    public static readonly IReadOnlyCollection<string> DefaultExpectedPublicCaKeywords =
         new[]
         {
             "DigiCert", "GlobalSign", "Let's Encrypt", "ISRG", "Sectigo", "Comodo", "Entrust",
@@ -20,7 +24,26 @@ public sealed class RunContext
             "Actalis", "IdenTrust", "Baltimore", "USERTrust", "AAA Certificate Services", "ZeroSSL"
         };
 
+    /// <summary>CAs expected on external destinations (§5.5, calibrated without a rebuild).</summary>
+    public IReadOnlyCollection<string> ExpectedPublicCaKeywords { get; init; } = DefaultExpectedPublicCaKeywords;
+
+    /// <summary>Issuer keywords of the known corporate inspection CA (§5.5) — empty until calibrated.</summary>
+    public IReadOnlyCollection<string> InspectionCaKeywords { get; init; } = Array.Empty<string>();
+
+    /// <summary>§5.2 — on an IPv4-only corporate LAN a missing IPv6 stack is normal, not a fault.</summary>
+    public bool TreatMissingLocalIpv6AsNormal { get; init; } = true;
+
     public void Add(NormalizedResult r) => _history.Add(r);
+
+    /// <summary>True when the issuer looks like the configured corporate inspection CA.</summary>
+    public bool LooksLikeInspectionCa(string? issuer)
+        => !string.IsNullOrWhiteSpace(issuer)
+           && InspectionCaKeywords.Any(k => issuer!.Contains(k, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when the issuer matches a CA we expect to see on external destinations.</summary>
+    public bool IsExpectedPublicCa(string? issuer)
+        => !string.IsNullOrWhiteSpace(issuer)
+           && ExpectedPublicCaKeywords.Any(k => issuer!.Contains(k, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>Plan stage 1.3. Field shape is JSON-serializable as-is so Phase 2 (§20) can externalize rules.</summary>

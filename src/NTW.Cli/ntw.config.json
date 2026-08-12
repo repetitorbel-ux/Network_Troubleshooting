@@ -5,7 +5,14 @@
   "CurlPath": null,
   "CurlExpectedSha256": null,
   "IncludeOperatorIdentityInEvidence": false,
-  "InternalDomainSuffixes": [ ".corp.local" ],
+  "InternalDomainSuffixes": [
+    ".corp.local"
+  ],
   "RepeatMinIntervalSeconds": 5,
-  "RepeatMaxConcurrency": 2
+  "RepeatMaxConcurrency": 2,
+  "ExpectedPublicCaKeywords": [],
+  "InspectionCaKeywords": [],
+  "EnableSystemProxyAutoDetect": false,
+  "DnsPreferredResolver": "PowerShellResolveDnsName",
+  "TreatMissingLocalIpv6AsNormal": true
 }
